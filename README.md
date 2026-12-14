@@ -251,7 +251,7 @@ Each CSV file must contain the following columns:
 | `id_code` | Image filename, including its file extension. | `image_001.jpg` |
 | `diagnosis` | Numerical diagnostic label. | `0` |
 
-Example of the original annotation format:
+Example of the project-level annotation format:
 
 ```csv
 id_code,diagnosis
@@ -280,7 +280,7 @@ The training and validation CSV files must use label mappings appropriate for ea
 - `0`: No DR.
 - `1`: DR, with or without DME.
 
-Images labeled `2` in the original annotations are included in the DR category and must be represented as label `1`.
+Images with project-level label `2` (DME) must be represented as label `1` in the Phase 1 training and validation CSV files.
 
 Example:
 
@@ -297,7 +297,7 @@ image_004.jpg,0
 - `0`: DR (DR without DME).
 - `1`: DME (DR with DME).
 
-The original labels `1` and `2` must therefore be manually remapped to `0` and `1`, respectively, in the training and validation CSV files before training.
+The project-level labels `1` and `2` must therefore be manually remapped to `0` and `1`, respectively, in the training and validation CSV files before training.
 
 Example:
 
