@@ -103,9 +103,15 @@ thesis-diabetic-eye-disease/
 │   └── inference_architecture.png
 ├── src/
 │   ├── datasets/
+│   │   └── fundus_dataset.py
 │   ├── evaluation/
+│   │   └── test_pipeline.py
 │   ├── training/
+│   │   ├── train_final_phase1.py
+│   │   └── train_final_phase2.py
 │   └── utils/
+│       ├── dataloader.py
+│       └── preprocessing.py
 ├── webapp/
 │   ├── assets/
 │   ├── checkpoints/          # Downloaded model checkpoints (not tracked)
