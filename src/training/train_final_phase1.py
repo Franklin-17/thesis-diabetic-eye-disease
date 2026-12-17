@@ -3,12 +3,12 @@
 """
 Training script for Phase 1 of the hierarchical diabetic eye disease classification model.
 Trains a ConvNeXt Tiny model to classify fundus images into No DR or DR-positive (with/without DME;
-not final output, continued to Phase 2 for further examine) using the APTOS dataset.
+not final output; DR-positive images proceed to Phase 2 for further classification) using the APTOS
+dataset.
 
 Diagnosis Output:
 0 - No DR
-1 - DR (without DME)
-2 - DME
+1 - DR (with or without DME)
 """
 
 import random
@@ -26,7 +26,7 @@ from torch.optim.lr_scheduler import ReduceLROnPlateau
 from torchvision import models, transforms
 from tqdm import tqdm
 
-from src.utils.dataloader import get_dataloaders  
+from src.utils.dataloader import get_dataloaders
 from src.utils.preprocessing import crop_fundus_and_pad, CLAHETransform
 
 # PART: CONFIGURATION
@@ -35,7 +35,7 @@ DATA_DIR = BASE_DIR / "data" / "APTOS"
 TRAIN_CSV = BASE_DIR / "data" / "Aptos_Train.csv"
 VAL_CSV = BASE_DIR / "data" / "Aptos_Val.csv"
 CHECKPOINT_DIR = BASE_DIR / "checkpoints"
-DOCS_DIR = BASE_DIR / "training_outputs"
+DOCS_DIR = BASE_DIR / "training_outputs" / "phase1"
 
 IMG_SIZE = (224, 224)
 BATCH_SIZE = 32
@@ -121,17 +121,10 @@ def main():
     best_all_preds = None
     best_all_labels = None
 
-    train_losses, val_losses, train_accs, val_accs, train_dr_recalls, val_dr_recalls, log_lines = [], [], [], [], [], [], []
-
-    # === Save documentation with f-strings ===
-    print(f"Using device: {device}\n")
-    log_lines.append(f"Using device: {device}\n")
-
-    log_lines.append(f"Train data distribution:\n{train_counts}\n")
-    log_lines.append(f"Val data distribution:\n{val_counts}\n")
+    train_losses, val_losses, train_accs, val_accs, train_dr_recalls, val_dr_recalls = [], [], [], [], [], []
+    epoch_metrics, log_lines = [], []
 
     total_start = time.time()
-
     current_epoch = None
     completed_epochs = 0
 
@@ -140,6 +133,7 @@ def main():
         for epoch in range(NUM_EPOCHS):
             current_epoch = epoch + 1
             epoch_start = time.time()
+            epoch_learning_rate = optimizer.param_groups[0]["lr"]
             model.train()
             train_loss, correct, total = 0.0, 0, 0
             all_train_preds, all_train_labels = [], []
@@ -196,11 +190,23 @@ def main():
 
 # PART: LR SCHEDULER
             scheduler.step(val_dr_recall)
-            print(f"Current Learning Rate: {scheduler.get_last_lr()[0]:.6f}")
-            log_lines.append(f"Current Learning Rate: {scheduler.get_last_lr()[0]:.6f}")
+            print(f"Learning Rate: {epoch_learning_rate:.6f}")
+            log_lines.append(f"Learning Rate: {epoch_learning_rate:.6f}")
 
             epoch_time = time.time() - epoch_start
             m, s = divmod(epoch_time, 60)
+
+            epoch_metrics.append({
+                "epoch": epoch + 1,
+                "learning_rate": epoch_learning_rate,
+                "train_loss": avg_train_loss,
+                "val_loss": avg_val_loss,
+                "train_accuracy": train_acc,
+                "val_accuracy": val_acc,
+                "train_dr_recall": train_dr_recall,
+                "val_dr_recall": val_dr_recall,
+                "epoch_duration_seconds": epoch_time
+            })
 
             line = (f"Epoch [{epoch+1}/{NUM_EPOCHS}] Train Loss: {avg_train_loss:.4f} | Train Acc: {train_acc:.2f}% || "
                     f"Val Loss: {avg_val_loss:.4f} | Val Acc: {val_acc:.2f}% || " 
@@ -259,13 +265,44 @@ def main():
     total_time = time.time() - total_start
     h, rem = divmod(total_time, 3600)
     m, s = divmod(rem, 60)
+
+    summary_lines = [
+        "========================================",
+        "           TRAINING SUMMARY",
+        "========================================",
+        "",
+        f"Device                    : {device}",
+        f"Total Epochs              : {NUM_EPOCHS}",
+        f"Completed Epochs          : {completed_epochs}",
+        f"Best Epoch                : {best_epoch}",
+        f"Best Validation DR Recall : {best_val_dr_recall:.6f}",
+        f"Total Training Time       : {int(h)} h {int(m)} m {s:.2f} s",
+        ""
+    ]
+
+    distribution_lines = [
+        "========================================",
+        "          DATA DISTRIBUTION",
+        "========================================",
+        "",
+        "Train data:",
+        str(train_counts),
+        "",
+        "Validation data:",
+        str(val_counts),
+        ""
+    ]
+
     print(f"Total Time: {int(h)} h {int(m)} m {s:.2f} s\n")
-    log_lines.append(f"\nTotal training time: {int(h)} h {int(m)} m {s:.2f} s\n")
+
+    evaluation_lines = [
+        "========================================",
+        "       BEST MODEL EVALUATION",
+        "========================================",
+        ""
+    ]
 
     if best_all_preds is not None and best_all_labels is not None:
-        print(f"* Best Val Recall: {best_val_dr_recall:.4f} at Epoch {best_epoch}")
-        log_lines.append(f"* Best Val Recall: {best_val_dr_recall:.4f} at Epoch {best_epoch}\n")
-        
         cm = confusion_matrix(best_all_labels, best_all_preds)
         report = classification_report(
             best_all_labels,
@@ -279,12 +316,19 @@ def main():
         print("\n=== CLASSIFICATION REPORT ===")
         print(report)
 
-        log_lines.append("\n\n=== CONFUSION MATRIX ===\n" + str(cm) + "\n")
-        log_lines.append("=== CLASSIFICATION REPORT ===\n" + report + "\n")
+        evaluation_lines.extend([
+            "CONFUSION MATRIX",
+            str(cm),
+            "",
+            "CLASSIFICATION REPORT",
+            report,
+            ""
+        ])
+
     else:
         message = "No completed validation results available. Skipping evaluation report."
         print(message)
-        log_lines.append(message + "\n")
+        evaluation_lines.append(message)
 
 # PART: CURVES REPORT
     if train_accs:
@@ -305,7 +349,6 @@ def main():
         plt.plot(epochs, val_losses, label="Val Loss")
         plt.xlabel("Epoch")
         plt.ylabel("Loss")
-        plt.ylim(0.0, 1.0)
         plt.title("Train vs Validation Loss")
         plt.legend()
 
@@ -319,17 +362,28 @@ def main():
         plt.legend()
 
         plt.tight_layout()
-        plt.savefig(DOCS_DIR / "Train_Val_Curves_final_phase1.png")
+        plt.savefig(DOCS_DIR / "training_curves.png")
         plt.close()
     else:
         message = "No completed epochs available. Skipping training curves."
         print(message)
         log_lines.append(message + "\n")
 
-    with open(DOCS_DIR / "Documentation_final_phase1.txt", "a") as f:
-        f.write("==============================\n\tMODEL TRAINING LOG\n==============================\n\n")
-        for line in log_lines:
-            f.write(line + "\n")
+    if epoch_metrics:
+        epoch_metrics_df = pd.DataFrame(epoch_metrics)
+        epoch_metrics_df.to_csv(DOCS_DIR / "epoch_metrics.csv", index=False)
+
+    training_log = (
+        summary_lines
+        + ["========================================", "             TRAINING LOG", "========================================", ""]
+        + log_lines
+        + [""]
+        + distribution_lines
+        + evaluation_lines
+    )
+
+    with open(DOCS_DIR / "training_log.txt", "w", encoding="utf-8") as f:
+        f.write("\n".join(training_log))
 
 if __name__ == '__main__':
     main()

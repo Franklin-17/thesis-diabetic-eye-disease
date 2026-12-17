@@ -12,6 +12,7 @@ per-image prediction results.
 import argparse
 import numpy as np
 import pandas as pd
+import re
 import torch
 import torch.nn as nn
 import torchvision.models as models
@@ -194,13 +195,22 @@ def compute_specificity(cm):
     return specs
 
 
-def save_report(name, y_true, y_pred):
+def save_report(name, y_true, y_pred, output_dir):
     cm = confusion_matrix(y_true, y_pred, labels=[0,1,2])
+    cm_df = pd.DataFrame(
+        cm,
+        index=["NoDR", "DR", "DME"],
+        columns=["NoDR", "DR", "DME"]
+    )
+
+    cm_path = output_dir / "confusion_matrix.csv"
+    cm_df.to_csv(cm_path)
+
+    print("Saved:", cm_path)
+
     report = classification_report(y_true, y_pred, zero_division=0, digits=6, labels=[0,1,2], target_names=["NoDR","DR","DME"])
-
     specs = compute_specificity(cm)
-
-    txt_path = OUTPUT_DIR / f"test_{name}_report.txt"
+    txt_path = output_dir / "report.txt"
 
     with open(txt_path, "w") as f:
         f.write(f"DATASET: {name.upper()}\n\n")
@@ -231,7 +241,8 @@ def run_test(
     dataset_name,
     confidence_threshold=None,
     custom_img_dir=None,
-    custom_csv=None
+    custom_csv=None,
+    run_name=None
 ):
     if dataset_name == "idrid":
         img_dir = IDRID_IMG_DIR
@@ -243,12 +254,38 @@ def run_test(
                 "Custom dataset requires both image directory "
                 "and annotation CSV."
             )
-
         img_dir = Path(custom_img_dir)
         csv_path = Path(custom_csv)
 
     else:
         raise ValueError(f"Unsupported dataset: {dataset_name}")
+
+    # Validate custom run name
+    if dataset_name == "custom":
+        if not run_name:
+            raise ValueError(
+                "Custom dataset requires a run name. "
+                "Use the --run-name argument."
+            )
+
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", run_name):
+            raise ValueError(
+                "Run name may only contain letters, numbers, "
+                "hyphens, and underscores."
+            )
+
+    # Determine output directory
+    threshold_tag = (
+        "default"
+        if confidence_threshold is None
+        else f"gate{int(confidence_threshold * 100)}"
+    )
+
+    result_name = (
+        f"idrid_{threshold_tag}"
+        if dataset_name == "idrid"
+        else f"{run_name}_{threshold_tag}"
+    )
 
     # Validate paths
     if not Path(img_dir).is_dir():
@@ -277,6 +314,10 @@ def run_test(
         raise ValueError(
             "Diagnosis labels must be 0, 1, or 2."
         )
+
+    # Create evaluation output directory
+    run_output_dir = OUTPUT_DIR / result_name
+    run_output_dir.mkdir(parents=True, exist_ok=True)
 
     dataset = FundusDataset(
         df,
@@ -336,21 +377,13 @@ def run_test(
         "final_pred": all_pred
     })
 
-    threshold_tag = (
-        "default"
-        if confidence_threshold is None
-        else f"gate{int(confidence_threshold * 100)}"
-    )
-
-    result_name = f"{dataset_name}_{threshold_tag}"
-
-    csv_out = OUTPUT_DIR / f"test_{result_name}_result.csv"
+    csv_out = run_output_dir / "predictions.csv"
     result_df.to_csv(csv_out, index=False)
 
     print("Saved:", csv_out)
 
     # Save evaluation report
-    save_report(result_name, all_true, all_pred)
+    save_report(result_name, all_true, all_pred, run_output_dir)
 
 
 # ======================================================
@@ -385,6 +418,13 @@ if __name__ == "__main__":
         default=None
     )
 
+    parser.add_argument(
+        "--run-name",
+        type=str,
+        default=None,
+        help="Custom name to identify the evaluation run."
+    )
+
     args = parser.parse_args()
 
     if args.threshold is not None and not 0 <= args.threshold <= 1:
@@ -401,5 +441,6 @@ if __name__ == "__main__":
         dataset_name=args.dataset,
         confidence_threshold=args.threshold,
         custom_img_dir=args.image_dir,
-        custom_csv=args.annotation_csv
+        custom_csv=args.annotation_csv,
+        run_name=args.run_name
     )

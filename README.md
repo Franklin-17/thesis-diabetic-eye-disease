@@ -62,45 +62,64 @@ The web application displays the following outcomes:
 
 ## Methodology
 
-The classification pipeline uses ConvNeXt Tiny as its backbone architecture.
+The classification pipeline uses **ConvNeXt Tiny** as its backbone architecture and follows a hierarchical two-phase classification approach.
 
-The image preprocessing steps include:
+The image preprocessing pipeline consists of the following steps:
 
-1. Fundus image cropping.
-2. Square padding.
-3. Contrast Limited Adaptive Histogram Equalization (CLAHE).
-4. Image resizing.
-5. ImageNet normalization.
+1. **Fundus Region Cropping:** Extracts the retinal fundus region from the original image.
+2. **Square Padding:** Adds padding to produce a square image while preserving the original aspect ratio.
+3. **Contrast Limited Adaptive Histogram Equalization (CLAHE):** Enhances local image contrast.
+4. **Resizing:** Resizes the processed image to 224 × 224 pixels.
+5. **ImageNet Normalization:** Normalizes image pixel values using the mean and standard deviation of the ImageNet dataset.
 
-The two-phase classification approach is designed to separate the initial classification of diabetic retinopathy from the subsequent classification of diabetic macular edema.
+Both classification phases use ConvNeXt Tiny pretrained on ImageNet. Phase 1 performs the initial classification between No DR and DR, while Phase 2 further classifies DR-positive images into DR without DME and DR with DME.
+
+The training scripts use separate training and validation datasets for each phase. The Phase 1 checkpoint is selected based on validation DR recall, while the Phase 2 checkpoint is selected based on validation Macro-F1, with validation accuracy used as a tie-breaker.
 
 ## Confidence Threshold
 
 The classification pipeline applies a confidence threshold to Phase 1 predictions to control how DR-positive predictions are handled during inference.
 
-The primary confidence threshold is set to **0.8**, based on exploratory experiments using the IDRiD dataset. Several threshold values (0.5, 0.6, 0.7, 0.8, and 0.85) were examined. The results showed improvements in nearly all evaluated metrics when increasing the threshold from 0.5 to 0.8, with minor declines in some metrics. Increasing the threshold further to 0.85 resulted in a less favorable trade-off.
+The primary confidence threshold is set to **0.8**, based on exploratory experiments using the IDRiD dataset. Several threshold values (0.5, 0.6, 0.7, 0.8, and 0.85) were examined. Increasing the threshold from 0.5 to 0.8 improved nearly all evaluated metrics, although minor declines occurred in some metrics. Increasing it further to 0.85 resulted in a less favorable trade-off.
 
-Therefore, 0.8 was selected as the primary operating threshold for the web application and the main threshold reference for evaluation experiments. This value should not be interpreted as a universally optimal threshold.
+The threshold value of **0.8** was selected as the default operating threshold for the web application based on exploratory experiments using the IDRiD dataset. Although this value also served as an important reference point during the research evaluation, the standalone evaluation script allows users to specify the threshold through the `--threshold` argument. Therefore, the threshold used during evaluation is configurable and is not fixed at 0.8.
 
-The threshold is applied only when Phase 1 predicts DR (with or without DME). Predictions classified as No DR are not subject to this confidence check.
+The threshold is applied only when Phase 1 predicts DR. Predictions classified as No DR are not subject to this confidence check.
 
 ### Web Application
 
-In the web application, when Phase 1 predicts DR with confidence below the threshold, the result is classified as **Uncertain**. If the confidence meets or exceeds the threshold, the image is passed to Phase 2 for further classification.
+In the web application, if Phase 1 predicts DR but its confidence score is below the threshold, the result is displayed as **Uncertain**. If the confidence score meets or exceeds the threshold, the image is passed to Phase 2 for further classification.
 
 ### Standalone Evaluation
 
-In the standalone evaluation script, the confidence threshold is applied differently. When Phase 1 predicts DR with confidence below the specified threshold, the prediction is changed to No DR (Class 0). Otherwise, the original Phase 1 prediction is retained.
+In the standalone evaluation script, if Phase 1 predicts DR but its confidence score is below the specified threshold, the prediction is remapped to **No DR (Class 0)**. Otherwise, the original Phase 1 prediction is retained and DR-positive images are passed to Phase 2.
 
-The evaluation script does not produce an Uncertain category. Its final predictions remain within the three diagnostic categories: No DR, DR without DME, and DR with DME.
+Unlike the web application, the standalone evaluation script does not produce an Uncertain category. Its final predictions remain within the three diagnostic categories: No DR, DR without DME, and DR with DME.
 
 ## Repository Structure
 
 ```text
 thesis-diabetic-eye-disease/
-├── checkpoints/              # Downloaded model checkpoints (not tracked)
+│
+├── checkpoints/                # Downloaded model checkpoints for evaluation (not tracked)
+│   ├── best_final_phase1.pth
+│   └── best_final_phase2.pth
+│
+├── data/                       # Dataset images and annotation CSV files (not included)
+│   ├── *dataset/
+│   ├── *train_annotation.csv
+│   ├── *validation_annotation.csv
+│   └── *test_annotation.csv
+│
 ├── docs/
 │   └── inference_architecture.png
+│
+├── evaluation_outputs/         # Generated evaluation results (not included)
+│   └── *standalone_evaluation_run/
+│       ├── confusion_matrix.csv
+│       ├── predictions.csv
+│       └── report.txt
+│
 ├── src/
 │   ├── datasets/
 │   │   └── fundus_dataset.py
@@ -112,90 +131,132 @@ thesis-diabetic-eye-disease/
 │   └── utils/
 │       ├── dataloader.py
 │       └── preprocessing.py
+│
+├── training_outputs/           # Generated training results (not included)
+│   ├── phase1/
+│   │   ├── epoch_metrics.csv
+│   │   ├── training_curves.png
+│   │   └── training_log.txt
+│   └── phase2/
+│       ├── epoch_metrics.csv
+│       ├── training_curves.png
+│       └── training_log.txt
+│
 ├── webapp/
 │   ├── assets/
-│   ├── checkpoints/          # Downloaded model checkpoints (not tracked)
+│   ├── checkpoints/            # Downloaded model checkpoints (not tracked)
+│   │   ├── best_final_phase1.pth
+│   │   └── best_final_phase2.pth
 │   ├── pages/
-│   └── utils/
-├── data/                      # Local datasets (not included)
-├── training_outputs/           # Generated training outputs (not included)
-├── evaluation_outputs/         # Generated evaluation outputs (not included)
-├── .gitignore
+│   │   ├── 1_How_to_Use.py
+│   │   └── 2_Information.py
+│   ├── utils/
+│   │   └── preprocessing.py
+│   ├── Home.py
+│   └── home_page.py
+│
 ├── .gitattributes
+├── .gitignore
 ├── README.md
 └── requirements.txt
 ```
 
+**Key directories and files:**
+
+- `checkpoints/`: Stores model checkpoints used by the training and standalone evaluation scripts.
+- `data/`: Contains the datasets and annotation CSV files required for training and evaluation.
+- `docs/`: Contains project documentation and the inference architecture diagram.
+- `src/`: Contains the core implementation, including dataset handling, model training, evaluation, and utility functions.
+- `training_outputs/`: Stores generated training logs, metrics, and training curves.
+- `evaluation_outputs/`: Stores generated evaluation reports, predictions, and confusion matrices.
+- `webapp/`: Contains the Streamlit application, its pages, assets, preprocessing utilities, and model checkpoints.
+
 ## Requirements
 
-- Python 3.12
-- PyTorch
-- Torchvision
-- Dependencies listed in `requirements.txt`
+The project requires **Python 3.12** and the following dependencies:
 
-The project was tested in the following environment:
+- PyTorch 2.7.0 (CPU version)
+- Torchvision 0.22.0 (CPU version)
+- NumPy 1.26.4
+- Pandas 2.2.3
+- Pillow 11.1.0
+- Scikit-learn 1.6.1
+- Matplotlib 3.10.1
+- tqdm 4.67.1
+- OpenCV 4.11.0.86
+- Streamlit 1.51.0
 
-- Python 3.12.0
-- PyTorch 2.7.0 (CPU)
-- Torchvision 0.22.0 (CPU)
-
-PyTorch and Torchvision are installed separately because the appropriate installation command depends on the available hardware.
+PyTorch and Torchvision are installed separately using the CPU-only distribution. The remaining dependencies are listed in `requirements.txt`.
 
 ## Installation
 
-### 1. Clone the repository
+Follow the steps below to set up the project locally.
+
+### 1. Clone the Repository
 
 ```bash
 git clone https://github.com/Franklin-17/thesis-diabetic-eye-disease.git
 cd thesis-diabetic-eye-disease
 ```
 
-### 2. Create a virtual environment
+### 2. Create and Activate a Virtual Environment
 
-```bash
-python -m venv .venv
-```
-
-Activate it on Windows:
+Make sure Python 3.12 is installed.
 
 ```powershell
-.venv\Scripts\activate
+py -3.12 -m venv .venv
+```
+
+Activate the virtual environment:
+
+```powershell
+.\.venv\Scripts\Activate.ps1
 ```
 
 ### 3. Install PyTorch and Torchvision
 
-For a CPU-only environment:
+Install the CPU-only versions of PyTorch and Torchvision:
 
 ```bash
-python -m pip install torch==2.7.0 torchvision==0.22.0 --index-url https://download.pytorch.org/whl/cpu
+pip install torch==2.7.0 torchvision==0.22.0 --index-url https://download.pytorch.org/whl/cpu
 ```
 
-For other hardware configurations, refer to the official [PyTorch installation guide](https://pytorch.org/get-started/locally/).
+### 4. Install the Remaining Dependencies
 
-### 4. Install the remaining dependencies
+Install the other project dependencies using `requirements.txt`:
 
 ```bash
-python -m pip install -r requirements.txt
+pip install -r requirements.txt
 ```
+
+### 5. Download Model Checkpoints
+
+Download the required model checkpoints from the [Model Checkpoints](#model-checkpoints) section and place them in the appropriate directories as described there.
 
 ## Model Checkpoints
 
-The trained model checkpoints are hosted separately on Google Drive and are not included in this repository.
+The pretrained model checkpoints required to run the project are available on Google Drive:
 
 **[Download Model Checkpoints](https://drive.google.com/drive/folders/1F7QQHUCEFqatFxWJbccdVRDIf4799hre)**
 
-Download both files:
+The following checkpoint files are required:
 
-- `best_final_phase1.pth`
-- `best_final_phase2.pth`
+| Filename | Description |
+|---|---|
+| `best_final_phase1.pth` | Phase 1 model checkpoint (No DR vs DR) |
+| `best_final_phase2.pth` | Phase 2 model checkpoint (DR without DME vs DR with DME) |
 
-Place the downloaded files in both directories:
+After downloading, place the checkpoint files in the following directories:
+
+**For training and standalone evaluation:**
 
 ```text
 checkpoints/
 ├── best_final_phase1.pth
 └── best_final_phase2.pth
 ```
+
+**For the Streamlit web application:**
 
 ```text
 webapp/
@@ -204,7 +265,7 @@ webapp/
     └── best_final_phase2.pth
 ```
 
-The root `checkpoints/` directory is used by the training and evaluation scripts, while `webapp/checkpoints/` is used by the Streamlit application.
+Both directories require copies of the two checkpoint files. The checkpoints are not included in the Git repository due to their file sizes.
 
 ## Dataset Preparation
 
@@ -354,11 +415,21 @@ python -m src.training.train_final_phase1
 python -m src.training.train_final_phase2
 ```
 
-Training outputs are saved in the `training_outputs/` directory.
+Training outputs are saved in the `training_outputs/` directory. Each training run generates the following files:
+
+| File | Description |
+|---|---|
+| `training_log.txt` | Records training progress and relevant information. |
+| `epoch_metrics.csv` | Stores training and validation metrics for each epoch. |
+| `training_curves.png` | Visualizes the training and validation metrics over epochs. |
+
+The best model checkpoints are saved separately in the `checkpoints/` directory.
 
 ## Evaluation
 
-The evaluation script supports the IDRiD dataset and custom datasets.
+The evaluation script supports the IDRiD dataset and custom datasets. It evaluates the complete hierarchical classification pipeline and generates per-image predictions, a confusion matrix, and a classification report.
+
+Run the evaluation commands from the repository root.
 
 ### Evaluate using IDRiD
 
@@ -366,17 +437,57 @@ The evaluation script supports the IDRiD dataset and custom datasets.
 python -m src.evaluation.test_pipeline --dataset idrid
 ```
 
-The default IDRiD dataset and annotation paths are expected under the repository's `data/` directory.
+The script uses the default IDRiD image directory and annotation CSV under the repository's `data/` directory.
 
 ### Evaluate using a custom dataset
 
 ```bash
-python -m src.evaluation.test_pipeline --dataset custom --image-dir "PATH_TO_IMAGE_DIRECTORY" --annotation-csv "PATH_TO_ANNOTATION_CSV"
+python -m src.evaluation.test_pipeline --dataset custom --image-dir "PATH_TO_IMAGE_DIRECTORY" --annotation-csv "PATH_TO_ANNOTATION_CSV" --run-name "CUSTOM_RUN_NAME"
 ```
 
-Replace the placeholder paths with the locations of your images and annotation CSV file.
+Replace the placeholder paths and run name with your own values. The custom dataset must contain an annotation CSV with the required `id_code` and `diagnosis` columns.
 
-Evaluation reports and prediction outputs are saved in `evaluation_outputs/`.
+### Confidence Threshold
+
+The `--threshold` argument optionally applies a confidence gate to Phase 1 predictions. Its value must be between `0` and `1`.
+
+For example, to evaluate using a threshold of `0.8`:
+
+```bash
+python -m src.evaluation.test_pipeline --dataset idrid --threshold 0.8
+```
+
+The confidence gate is applied only when Phase 1 predicts DR. If the DR confidence is below the specified threshold, the prediction is reassigned to No DR (class 0). The evaluation script does not use an `Uncertain` category.
+
+If `--threshold` is omitted, no confidence gate is applied.
+
+### Evaluation Outputs
+
+All evaluation results are saved in the `evaluation_outputs/` directory, inside a separate subdirectory for each evaluation run.
+
+The output directory is named according to the dataset or custom run name and the selected threshold. For example:
+
+- `evaluation_outputs/idrid_default/` — IDRiD evaluation without a confidence threshold.
+- `evaluation_outputs/idrid_gate80/` — IDRiD evaluation with a threshold of 0.8.
+- `evaluation_outputs/custom_run_gate80/` — Custom dataset evaluation with a run name of `custom_run` and a threshold of 0.8.
+
+Each evaluation run generates the following files:
+
+| File | Description |
+|---|---|
+| `predictions.csv` | Stores the ground-truth labels and detailed predictions for each image, including Phase 1 predictions, DR confidence, Phase 2 predictions, and final predictions. |
+| `confusion_matrix.csv` | Stores the 3 × 3 confusion matrix for No DR, DR, and DME. |
+| `report.txt` | Contains the class distribution, confusion matrix, per-class specificity, and classification report. |
+
+The `predictions.csv` file includes these columns:
+
+- `filename`: Image filename.
+- `true_label`: Ground-truth class label.
+- `phase1_raw_pred`: Original Phase 1 prediction before confidence adjustment.
+- `phase1_dr_confidence`: Predicted probability of DR from Phase 1.
+- `phase1_pred`: Phase 1 prediction after confidence adjustment.
+- `phase2_pred`: Phase 2 prediction, or `-` when Phase 2 is not executed.
+- `final_pred`: Final three-class prediction.
 
 ## Web Application
 
